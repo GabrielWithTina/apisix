@@ -46,7 +46,10 @@ local schema = {
         },
         endpoint_url = core.schema.uri_def,
     },
-    required = {"access_key_id", "secret_access_key"},
+    -- Make credentials optional to support EKS IRSA (IAM Roles for Service Accounts)
+    -- When credentials are not provided, the AWS SDK will use its CredentialProviderChain
+    -- which includes TokenFileWebIdentityCredentials for automatic IRSA support
+    required = {},
 }
 
 local _M = {
@@ -60,28 +63,45 @@ local function make_request_to_aws(conf, key)
 
     local region = conf.region
 
-    local access_key_id = env.fetch_by_uri(conf.access_key_id) or conf.access_key_id
+    local credentials
+    -- Only create explicit credentials if access_key_id and secret_access_key are provided
+    -- Otherwise, let the AWS SDK use its default CredentialProviderChain which includes:
+    -- 1. Environment variables (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY)
+    -- 2. TokenFileWebIdentityCredentials (EKS IRSA via AWS_WEB_IDENTITY_TOKEN_FILE)
+    -- 3. EC2 instance metadata service
+    if conf.access_key_id and conf.secret_access_key then
+        local access_key_id = env.fetch_by_uri(conf.access_key_id) or conf.access_key_id
+        local secret_access_key = env.fetch_by_uri(conf.secret_access_key)
+            or conf.secret_access_key
+        local session_token = env.fetch_by_uri(conf.session_token) or conf.session_token
 
-    local secret_access_key = env.fetch_by_uri(conf.secret_access_key) or conf.secret_access_key
+        credentials = aws_instance:Credentials({
+            accessKeyId = access_key_id,
+            secretAccessKey = secret_access_key,
+            sessionToken = session_token,
+        })
 
-    local session_token = env.fetch_by_uri(conf.session_token) or conf.session_token
-
-    local credentials = aws_instance:Credentials({
-        accessKeyId = access_key_id,
-        secretAccessKey = secret_access_key,
-        sessionToken = session_token,
-    })
+        core.log.info("using explicit AWS credentials")
+    else
+        core.log.info("using AWS default credential provider chain (EKS IRSA or EC2 metadata)")
+    end
 
     local default_endpoint = "https://secretsmanager." .. region .. ".amazonaws.com"
     local scheme, host, port, _, _ = unpack(http:parse_uri(conf.endpoint_url or default_endpoint))
     local endpoint = scheme .. "://" .. host
 
-    local sm = aws_instance:SecretsManager({
-        credentials = credentials,
+    local sm_config = {
         endpoint = endpoint,
         region = region,
         port = port,
-    })
+    }
+
+    -- Only add credentials if explicitly provided, otherwise use default provider chain
+    if credentials then
+        sm_config.credentials = credentials
+    end
+
+    local sm = aws_instance:SecretsManager(sm_config)
 
     local res, err = sm:getSecretValue({
         SecretId = key,

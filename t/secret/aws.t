@@ -52,6 +52,9 @@ GET /t
                 {access_key_id = "access", secret_access_key = "secret", endpoint_url = "http://127.0.0.1:4566"},
                 {access_key_id = "access", secret_access_key = "secret", endpoint_url = 1234},
                 {access_key_id = "access", secret_access_key = "secret", session_token = "token", endpoint_url = "http://127.0.0.1:4566", region = "us-east-1"},
+                -- Test IRSA mode: credentials are optional
+                {region = "us-east-1"},
+                {region = "us-west-2", endpoint_url = "http://127.0.0.1:4566"},
             }
             local aws = require("apisix.secret.aws")
             local core = require("apisix.core")
@@ -64,8 +67,8 @@ GET /t
         }
     }
 --- response_body
-property "secret_access_key" is required
-property "access_key_id" is required
+done
+done
 done
 property "secret_access_key" validation failed: wrong type: expected string, got number
 property "access_key_id" validation failed: wrong type: expected string, got number
@@ -75,6 +78,8 @@ done
 property "region" validation failed: wrong type: expected string, got number
 done
 property "endpoint_url" validation failed: wrong type: expected string, got number
+done
+done
 done
 
 
